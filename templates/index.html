@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=yes">
+    <title>Бронирование переговорок</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
+</head>
+<body>
+    <div x-data="bookingApp()" class="container">
+        <header>
+            <h1>🏢 Бронирование переговорных</h1>
+            <p>Выберите дату и свободный слот</p>
+            <div class="date-picker">
+                <input type="date" x-model="selectedDate" @change="loadBookings()" 
+                       :min="today">
+            </div>
+        </header>
+
+        <div class="rooms-grid">
+            {% for room in rooms %}
+            <div class="room-card">
+                <img src="{{ url_for('static', filename=room.photo) }}" 
+                     alt="{{ room.name }}" 
+                     class="room-photo"
+                     onerror="this.onerror=null; this.src='https://via.placeholder.com/600x200/e2e8f0/1e293b?text={{ room.name }}';">
+                              <div class="room-info">
+                    <h2>{{ room.name }}</h2>
+                    <p>{{ room.description }}</p>
+                    <div class="time-slots">
+                        {% for hour in range(9, 18) %}
+                            {% set start_time = "%02d:00" % hour %}
+                            {% set end_time = "%02d:00" % (hour + 1) %}
+                            <div class="slot-wrapper">
+                                <button
+                                    class="time-slot"
+                                    :class="getSlotClass('{{ room.id }}', '{{ start_time }}', '{{ end_time }}')"
+                                    @click="isSlotBooked('{{ room.id }}', '{{ start_time }}', '{{ end_time }}')
+                                        ? openDeleteModal('{{ room.id }}', '{{ start_time }}', '{{ end_time }}')
+                                        : openBookingModal('{{ room.id }}', '{{ room.name }}', '{{ start_time }}', '{{ end_time }}')"
+                                >
+                                    {{ start_time }} - {{ end_time }}
+                                    <span x-show="isSlotBooked('{{ room.id }}', '{{ start_time }}', '{{ end_time }}')" class="booked-by">
+                                        (<span x-text="getBookingInfo('{{ room.id }}', '{{ start_time }}', '{{ end_time }}')?.user_name"></span>)
+                                    </span>
+                                </button>
+                            </div>
+                        {% endfor %}
+                    </div>
+                </div>
+            </div>
+            {% endfor %}
+        </div>
+
+                <!-- Модальное окно для бронирования -->
+        <div class="modal-overlay" x-show="showModal && deleteId === null" @click.self="showModal = false">
+            <div class="modal">
+                <h2>Забронировать <span x-text="selectedRoomName"></span></h2>
+                <p class="modal-time"><span x-text="selectedStart"></span> — <span x-text="selectedEnd"></span></p>
+                <input type="text" x-model="userName" placeholder="Ваше имя" maxlength="50">
+                <div class="modal-actions">
+                    <button class="btn-cancel" @click="showModal = false">Отмена</button>
+                    <button class="btn-book" @click="bookRoom()" :disabled="!userName.trim()">Забронировать</button>
+                </div>
+                <p x-show="errorMessage" x-text="errorMessage" class="error-msg"></p>
+            </div>
+        </div>
+
+        <!-- Модальное окно для удаления -->
+        <div class="modal-overlay" x-show="showModal && deleteId !== null" @click.self="showModal = false">
+            <div class="modal">
+                <h2>Снять бронь</h2>
+                <p>Комната: <strong x-text="selectedRoomName"></strong></p>
+                <p class="modal-time"><span x-text="selectedStart"></span> — <span x-text="selectedEnd"></span></p>
+                <p>Вы уверены, что хотите удалить эту бронь?</p>
+                <div class="modal-actions">
+                    <button class="btn-cancel" @click="showModal = false">Отмена</button>
+                    <button class="btn-delete" @click="deleteBooking()">Удалить</button>
+                </div>
+                <p x-show="errorMessage" x-text="errorMessage" class="error-msg"></p>
+            </div>
+        </div>
+    </div>
+
+    <script>
+    function bookingApp() {
+        return {
+            selectedDate: new Date().toISOString().split('T')[0],
+            today: new Date().toISOString().split('T')[0],
+            bookings: [],
+            showModal: false,
+            selectedRoomId: '',
+            selectedRoomName: '',
+            selectedStart: '',
+            selectedEnd: '',
+            userName: '',
+            errorMessage: '',
+            deleteId: null,
+
+            init() {
+                this.loadBookings();
+            },
+
+            async loadBookings() {
+                try {
+                    const response = await fetch(`/api/bookings?date=${this.selectedDate}`);
+                    if (response.ok) {
+                        this.bookings = await response.json();
+                    } else {
+                        console.error('Ошибка загрузки броней');
+                        this.bookings = [];
+                    }
+                } catch (error) {
+                    console.error('Сервер недоступен:', error);
+                    this.bookings = [];
+                }
+            },
+
+            isSlotBooked(roomId, startTime, endTime) {
+                return this.bookings.some(b =>
+                    b.room_id === roomId &&
+                    b.start_time === startTime &&
+                    b.end_time === endTime
+                );
+            },
+
+            getSlotClass(roomId, startTime, endTime) {
+                return this.isSlotBooked(roomId, startTime, endTime) ? 'time-slot booked' : 'time-slot free';
+            },
+
+            getBookingInfo(roomId, startTime, endTime) {
+                return this.bookings.find(b =>
+                    b.room_id === roomId &&
+                    b.start_time === startTime &&
+                    b.end_time === endTime
+                );
+            },
+
+            openBookingModal(roomId, roomName, startTime, endTime) {
+                this.showModal = true;
+                this.selectedRoomId = roomId;
+                this.selectedRoomName = roomName;
+                this.selectedStart = startTime;
+                this.selectedEnd = endTime;
+                this.userName = '';
+                this.errorMessage = '';
+                this.deleteId = null;
+            },
+
+            openDeleteModal(roomId, startTime, endTime) {
+                const booking = this.getBookingInfo(roomId, startTime, endTime);
+                if (booking) {
+                    this.deleteId = booking.id;
+                    this.selectedRoomName = this.getRoomName(roomId);
+                    this.selectedStart = startTime;
+                    this.selectedEnd = endTime;
+                    this.errorMessage = '';
+                    this.showModal = true;
+                }
+            },
+
+            getRoomName(roomId) {
+                const rooms = {
+                    'room_dawn': 'Рассвет',
+                    'room_zenith': 'Зенит',
+                    'room_sunset': 'Закат'
+                };
+                return rooms[roomId] || roomId;
+            },
+
+            async bookRoom() {
+                this.errorMessage = '';
+                if (!this.userName.trim()) return;
+
+                try {
+                    const response = await fetch('/api/book', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            room_id: this.selectedRoomId,
+                            date: this.selectedDate,
+                            start_time: this.selectedStart,
+                            end_time: this.selectedEnd,
+                            user_name: this.userName.trim()
+                        })
+                    });
+
+                    const result = await response.json();
+
+                    if (response.ok) {
+                        this.showModal = false;
+                        await this.loadBookings();
+                        alert(result.message);
+                    } else {
+                        this.errorMessage = result.error;
+                    }
+                } catch (error) {
+                    this.errorMessage = 'Ошибка сети. Проверьте подключение.';
+                }
+            },
+
+            async deleteBooking() {
+                this.errorMessage = '';
+                try {
+                    const response = await fetch(`/api/bookings/${this.deleteId}`, {
+                        method: 'DELETE'
+                    });
+
+                    const result = await response.json();
+
+                    if (response.ok) {
+                        this.showModal = false;
+                        await this.loadBookings();
+                        alert(result.message);
+                    } else {
+                        this.errorMessage = result.error;
+                    }
+                } catch (error) {
+                    this.errorMessage = 'Ошибка сети. Проверьте подключение.';
+                }
+            }
+        };
+    }
+</script>
+</body>
+</html>
